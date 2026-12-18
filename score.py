@@ -25,9 +25,19 @@ def trial(t):
     p = os.path.join(t, "agent", "usage.json")
     if os.path.exists(p):
         u = json.load(open(p))
+    # No completed turn means the event collector cannot establish usage.
+    measured = u.get("turns", 0) > 0
     return {"fixed": reward is not None and reward >= 1.0, "graded": reward is not None,
             "error": bool(res.get("exception_info")),
-            "tokens": u.get("tokens", 0), "cost": u.get("cost_usd") or 0.0, "calls": u.get("turns", 0)}
+            "tokens": u.get("tokens") if measured else None,
+            "cost": u.get("cost_usd") if measured else None, "calls": u.get("turns", 0)}
+
+
+def display_mean(rows, key):
+    if any(r[key] is None for r in rows):
+        return f"{'n/a':>11s}" if key == "tokens" else f"{'n/a':>9s}"
+    value = sum(r[key] for r in rows) / len(rows)
+    return f"{value / 1e3:10.0f}k" if key == "tokens" else f"${value:8.3f}"
 
 
 def main():
@@ -50,7 +60,7 @@ def main():
             continue
         n = len(rs)
         print(f"{arm:8s} {n:6d} {sum(r['fixed'] for r in rs):6d} {sum(r['error'] for r in rs):6d}"
-              f" {sum(r['tokens'] for r in rs) / n / 1e3:10.0f}k ${sum(r['cost'] for r in rs) / n:8.3f}")
+              f" {display_mean(rs, 'tokens')} {display_mean(rs, 'cost')}")
     cell = collections.defaultdict(lambda: collections.defaultdict(list))
     for r in rows:
         cell[r["task"]][r["arm"]].append(r)
@@ -61,6 +71,11 @@ def main():
     mean = lambda t, a, k: sum(x[k] for x in cell[t][a]) / len(cell[t][a])
     print(f"\nByteAsk / Codex CLI on the {len(pairs)} task(s) both ran:")
     for k, name in (("fixed", "fixed"), ("tokens", "tokens"), ("cost", "cost")):
+        missing = [(t, a) for t in pairs for a in ("codex", "byteask")
+                   if any(r[k] is None for r in cell[t][a])]
+        if missing:
+            print(f"  {name:9s} incomplete, ratio withheld for missing data in {missing}")
+            continue
         cx, bx = sum(mean(t, "codex", k) for t in pairs), sum(mean(t, "byteask", k) for t in pairs)
         if k == "fixed":
             print(f"  {name:9s} {bx:.1f} against {cx:.1f} (mean runs fixed per task, summed)")
